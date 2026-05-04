@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+TARGET_DIR="${1:-$HOME/.local/bin}"
+SKIP_RULES="${INSTALL_SKIP_AGENT_RULES:-0}"
+
+for bin_name in ask-agentor write-agentor extract-chat; do
+    if [[ ! -f "dist/$bin_name" ]]; then
+        echo "Missing dist/$bin_name. Run bin/build-binaries first." >&2
+        exit 1
+    fi
+done
+
+mkdir -p "$TARGET_DIR"
+cp dist/ask-agentor "$TARGET_DIR/ask-agentor"
+cp dist/write-agentor "$TARGET_DIR/write-agentor"
+cp dist/extract-chat "$TARGET_DIR/extract-chat"
+chmod +x "$TARGET_DIR/ask-agentor" "$TARGET_DIR/write-agentor" "$TARGET_DIR/extract-chat"
+
+echo "Installed binaries to $TARGET_DIR"
+echo "Ensure this is on PATH for your CLI agents."
+
+if [[ "$SKIP_RULES" != "1" ]]; then
+    "$ROOT_DIR/bin/install-agent-rules" "$ROOT_DIR"
+    echo "Installed managed agent rule blocks into AGENTS.md and CLAUDE.md"
+else
+    echo "Skipped AGENTS.md/CLAUDE.md updates (INSTALL_SKIP_AGENT_RULES=1)."
+fi

@@ -1,0 +1,83 @@
+name: Build Binaries
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  oss-readiness:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run OSS readiness checks
+        run: |
+          chmod +x bin/oss-readiness-check
+          bin/oss-readiness-check --strict
+
+  build:
+    name: ${{ matrix.target }}
+    needs: oss-readiness
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            runs-on: ubuntu-24.04
+          - target: linux-arm64
+            runs-on: ubuntu-24.04-arm
+          - target: macos-amd64
+            runs-on: macos-13
+          - target: macos-arm64
+            runs-on: macos-14
+
+    runs-on: ${{ matrix.runs-on }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup environment
+        run: |
+          chmod +x setup.sh
+          ./setup.sh
+
+      - name: Build binaries
+        run: |
+          chmod +x bin/build-binaries
+          bin/build-binaries
+
+      - name: Verify expected binaries
+        run: |
+          test -f dist/ask-agentor
+          test -f dist/write-agentor
+          test -f dist/extract-chat
+
+      - name: Package archive
+        run: |
+          mkdir -p release
+          cp dist/ask-agentor release/
+          cp dist/write-agentor release/
+          cp dist/extract-chat release/
+          tar -czf agentor-tools-${{ matrix.target }}.tar.gz -C release ask-agentor write-agentor extract-chat
+
+      - name: Generate checksum
+        run: |
+          shasum -a 256 agentor-tools-${{ matrix.target }}.tar.gz > agentor-tools-${{ matrix.target }}.sha256
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentor-tools-${{ matrix.target }}
+          path: |
+            agentor-tools-${{ matrix.target }}.tar.gz
+            agentor-tools-${{ matrix.target }}.sha256

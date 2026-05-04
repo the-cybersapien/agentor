@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+if [[ ! -x ".venv/bin/python" ]]; then
+    echo "Missing virtualenv at .venv. Run ./setup.sh first." >&2
+    exit 1
+fi
+
+. .venv/bin/activate
+
+build_one() {
+    local name="$1"
+    local script_path="$2"
+
+    echo "Building $name from $script_path"
+    pyinstaller \
+        --noconfirm \
+        --clean \
+        --onefile \
+        --name "$name" \
+        "$script_path"
+}
+
+build_one "ask-agentor" "bin/ask-agentor"
+build_one "write-agentor" "bin/write-agentor"
+build_one "extract-chat" "bin/extract-chat"
+
+echo
+echo "Built binaries:"
+ls -l dist/ask-agentor dist/write-agentor dist/extract-chat

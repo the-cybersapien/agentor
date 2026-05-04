@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+STRICT=0
+if [[ "${1:-}" == "--strict" ]]; then
+    STRICT=1
+fi
+
+failures=0
+warnings=0
+
+pass() {
+    echo "[PASS] $1"
+}
+
+warn() {
+    echo "[WARN] $1"
+    warnings=$((warnings + 1))
+}
+
+fail() {
+    echo "[FAIL] $1"
+    failures=$((failures + 1))
+}
+
+require_file() {
+    local path="$1"
+    if [[ -f "$path" ]]; then
+        pass "Found $path"
+    else
+        fail "Missing required file: $path"
+    fi
+}
+
+require_executable() {
+    local path="$1"
+    if [[ -x "$path" ]]; then
+        pass "Executable: $path"
+    else
+        fail "Expected executable script: $path"
+    fi
+}
+
+echo "Running OSS readiness checks in $ROOT_DIR"
+
+require_file "README.md"
+require_file "requirements.txt"
+require_file "setup.sh"
+require_file "LICENSE"
+require_file ".github/workflows/build-binaries.yml"
+
+require_executable "bin/ask-agentor"
+require_executable "bin/write-agentor"
+require_executable "bin/extract-chat"
+require_executable "bin/build-binaries"
+require_executable "bin/install-binaries"
+require_executable "bin/install-agent-rules"
+
+if [[ -d build || -d dist ]]; then
+    warn "build/ or dist/ exists locally (fine for development, do not publish artifacts in source repo)."
+else
+    pass "No generated build/ or dist/ directories present."
+fi
+
+if command -v rg >/dev/null 2>&1; then
+    secret_hits="$(rg -n -i --glob '!.venv/**' --glob '!build/**' --glob '!dist/**' '(api[_-]?key|token|secret|password)\s*[:=]\s*["'"'"'][^"'"'"']+["'"'"']|sk-[A-Za-z0-9]{20,}' . || true)"
+else
+    secret_hits=""
+fi
+
+if [[ -n "$secret_hits" ]]; then
+    filtered_hits="$(printf "%s\n" "$secret_hits" | rg -v 'your-key|OPENROUTER_KEY' || true)"
+    if [[ -n "$filtered_hits" ]]; then
+        fail "Potential hardcoded secrets detected:\n$filtered_hits"
+    else
+        pass "No hardcoded secrets detected (excluding documented placeholders)."
+    fi
+else
+    pass "No hardcoded secrets detected."
+fi
+
+if command -v rg >/dev/null 2>&1; then
+    legacy_provider_pattern='g[e]mini'
+    banned_hits="$(rg -n -i --glob '!.venv/**' --glob '!build/**' --glob '!dist/**' "$legacy_provider_pattern" . || true)"
+else
+    banned_hits=""
+fi
+
+if [[ -n "$banned_hits" ]]; then
+    fail "Found banned provider references:\n$banned_hits"
+else
+    pass "No banned provider references found."
+fi
+
+echo
+echo "Summary: $failures failures, $warnings warnings"
+
+if [[ $failures -gt 0 ]]; then
+    exit 1
+fi
+
+if [[ $STRICT -eq 1 && $warnings -gt 0 ]]; then
+    exit 2
+fi
+
+echo "OSS readiness checks passed."

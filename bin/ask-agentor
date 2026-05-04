@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Ask OpenRouter to analyze one or more files."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+DEFAULT_MODEL = "kimi-k2.5"
+BASE_URL = "https://openrouter.ai/api/v1"
+
+
+def read_file(path: Path, max_bytes: int) -> str:
+    if not path.exists():
+        raise FileNotFoundError(f"{path} does not exist")
+    if path.is_dir():
+        raise IsADirectoryError(f"{path} is a directory")
+
+    data = path.read_bytes()
+    if len(data) > max_bytes:
+        data = data[:max_bytes]
+        suffix = f"\n\n[truncated at {max_bytes} bytes]"
+    else:
+        suffix = ""
+    return data.decode("utf-8", errors="replace") + suffix
+
+
+def build_prompt(paths: list[Path], question: str, max_bytes: int) -> str:
+    sections = []
+    for path in paths:
+        sections.append(f"--- FILE: {path} ---\n{read_file(path, max_bytes)}")
+    joined = "\n\n".join(sections)
+    return f"{question}\n\nUse the files below as context.\n\n{joined}"
+
+
+def client():
+    api_key = os.environ.get("OPENROUTER_KEY")
+    if not api_key:
+        raise SystemExit("Set OPENROUTER_KEY before running this script.")
+    try:
+        from openai import OpenAI
+    except ImportError as exc:
+        raise SystemExit("Install dependencies first: ./setup.sh") from exc
+    return OpenAI(api_key=api_key, base_url=BASE_URL)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Delegate file analysis to OpenRouter.")
+    parser.add_argument("paths", nargs="+", type=Path, help="Files to include as context.")
+    parser.add_argument("-q", "--question", required=True, help="Question or task for the model.")
+    parser.add_argument("--model", default=os.environ.get("OPENROUTER_MODEL", DEFAULT_MODEL))
+    parser.add_argument("--max-bytes-per-file", type=int, default=250_000)
+    parser.add_argument("--temperature", type=float, default=0.2)
+    parser.add_argument("--max-tokens", type=int, default=0, help="Optional response token cap.")
+    args = parser.parse_args()
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are a precise senior code reviewer. Answer with concrete findings, "
+                "file references, and concise reasoning. Do not edit files."
+            ),
+        },
+        {"role": "user", "content": build_prompt(args.paths, args.question, args.max_bytes_per_file)},
+    ]
+
+    request = {
+        "model": args.model,
+        "messages": messages,
+        "temperature": args.temperature,
+    }
+    if args.max_tokens > 0:
+        request["max_tokens"] = args.max_tokens
+
+    response = client().chat.completions.create(**request)
+    print(response.choices[0].message.content or "")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except Exception as exc:
+        print(f"ask-agentor: {exc}", file=sys.stderr)
+        raise SystemExit(1)

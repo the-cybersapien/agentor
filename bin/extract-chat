@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Extract recent chat text from common Claude/Codex transcript exports."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def content_to_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict):
+                text = item.get("text") or item.get("content")
+                if isinstance(text, str):
+                    parts.append(text)
+            elif isinstance(item, str):
+                parts.append(item)
+        return "\n".join(parts)
+    return ""
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    rows = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            rows.append(value)
+    return rows
+
+
+def read_json(path: Path) -> list[dict[str, Any]]:
+    value = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)]
+    if isinstance(value, dict):
+        for key in ("messages", "items", "conversation"):
+            nested = value.get(key)
+            if isinstance(nested, list):
+                return [item for item in nested if isinstance(item, dict)]
+        return [value]
+    return []
+
+
+def message_from_row(row: dict[str, Any]) -> tuple[str, str] | None:
+    if row.get("type") == "message" and isinstance(row.get("message"), dict):
+        msg = row["message"]
+        role = msg.get("role") or row.get("role") or "unknown"
+        text = content_to_text(msg.get("content"))
+        return str(role), text
+
+    role = row.get("role") or row.get("speaker") or row.get("author")
+    text = content_to_text(row.get("content") or row.get("text") or row.get("message"))
+    if role and text:
+        return str(role), text
+    return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Extract chat messages from a JSON/JSONL transcript.")
+    parser.add_argument("transcript", type=Path)
+    parser.add_argument("-n", "--last", type=int, default=20, help="Number of messages to print.")
+    args = parser.parse_args()
+
+    rows = read_jsonl(args.transcript) if args.transcript.suffix == ".jsonl" else read_json(args.transcript)
+    messages = [msg for row in rows if (msg := message_from_row(row))]
+
+    for role, text in messages[-args.last :]:
+        print(f"## {role}\n{text.strip()}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except Exception as exc:
+        print(f"extract-chat: {exc}", file=sys.stderr)
+        raise SystemExit(1)

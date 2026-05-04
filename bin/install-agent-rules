@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+TARGET_ROOT="${1:-$PWD}"
+
+AGENTS_FILE="$TARGET_ROOT/AGENTS.md"
+CLAUDE_FILE="$TARGET_ROOT/CLAUDE.md"
+
+AGENTS_START='<!-- agentor-rules:start -->'
+AGENTS_END='<!-- agentor-rules:end -->'
+CLAUDE_START='<!-- agentor-rules:start -->'
+CLAUDE_END='<!-- agentor-rules:end -->'
+
+strip_block() {
+    local file_path="$1"
+    local start_marker="$2"
+    local end_marker="$3"
+    awk -v s="$start_marker" -v e="$end_marker" '
+        $0 == s { skip = 1; next }
+        $0 == e { skip = 0; next }
+        skip != 1 { print }
+    ' "$file_path"
+}
+
+upsert_block() {
+    local file_path="$1"
+    local start_marker="$2"
+    local end_marker="$3"
+    local block_content="$4"
+    local tmp_file
+
+    if [[ ! -f "$file_path" ]]; then
+        printf "# %s\n\n" "$(basename "$file_path" .md)" >"$file_path"
+    fi
+
+    tmp_file="$(mktemp)"
+    strip_block "$file_path" "$start_marker" "$end_marker" >"$tmp_file"
+    printf "\n%s\n%s\n%s\n" "$start_marker" "$block_content" "$end_marker" >>"$tmp_file"
+    mv "$tmp_file" "$file_path"
+}
+
+AGENTS_BLOCK_CONTENT=$(cat <<'EOF'
+## Agentor Tool Rules
+
+- Prefer `bin/ask-agentor` for bulk context summarization and first-pass review.
+- Prefer `bin/write-agentor` for generating draft files and boilerplate.
+- Keep final edit decisions local; use generated output as a draft.
+- Ensure `OPENROUTER_KEY` is set before agentor commands are used.
+
+Example commands:
+
+```bash
+bin/ask-agentor path/to/file.py -q "Identify likely bugs and edge cases"
+bin/write-agentor -p "Generate a minimal CLI parser" -o scratch/cli.py
+```
+EOF
+)
+
+CLAUDE_BLOCK_CONTENT=$(cat <<'EOF'
+## Agentor Tool Rules
+
+- Use `bin/ask-agentor` for broad repo reads and risk-focused summaries.
+- Use `bin/write-agentor` for new-file drafting only.
+- Avoid applying generated code blindly; validate against current workspace state.
+- Require `OPENROUTER_KEY` in the runtime environment.
+
+Example commands:
+
+```bash
+bin/ask-agentor src/main.py -q "Summarize design and failure paths"
+bin/write-agentor -p "Generate a FastAPI health endpoint" -o scratch/health.py
+```
+EOF
+)
+
+upsert_block "$AGENTS_FILE" "$AGENTS_START" "$AGENTS_END" "$AGENTS_BLOCK_CONTENT"
+upsert_block "$CLAUDE_FILE" "$CLAUDE_START" "$CLAUDE_END" "$CLAUDE_BLOCK_CONTENT"
+
+echo "Updated agent rule blocks in:"
+echo "- $AGENTS_FILE"
+echo "- $CLAUDE_FILE"
